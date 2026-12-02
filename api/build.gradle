@@ -24,6 +24,13 @@ dependencies {
     implementation 'org.springframework.security:spring-security-crypto'
     implementation 'org.springdoc:springdoc-openapi-starter-webmvc-ui:2.8.17'
 
+    // 호출 추적: traceId(=transaction id)/spanId 생성·전파, 계층별 스팬. 2단계에서 OTLP exporter 만 붙이면 된다.
+    implementation 'org.springframework.boot:spring-boot-starter-actuator'
+    implementation 'org.springframework.boot:spring-boot-starter-aop'
+    implementation 'io.micrometer:micrometer-tracing-bridge-otel'
+    // JDBC 쿼리를 같은 trace 안의 스팬·로그로 남긴다 (Boot 3.5 용 1.5.x)
+    implementation 'net.ttddyy.observation:datasource-micrometer-spring-boot:1.5.1'
+
     runtimeOnly 'com.h2database:h2'
 
     developmentOnly 'org.springframework.boot:spring-boot-devtools'

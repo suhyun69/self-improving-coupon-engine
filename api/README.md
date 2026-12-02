@@ -113,6 +113,44 @@ curl -s -X POST localhost:8080/api/orders -H 'Content-Type: application/json' \
 curl -s -X POST localhost:8080/api/payments -H 'Content-Type: application/json' -d '{"orderId":1,"method":"CARD"}'
 ```
 
+## 호출 추적 (transaction id)
+
+요청 하나가 거치는 모든 지점이 **같은 transaction id** 로 로그를 남깁니다. transaction id 는 OpenTelemetry 의 **traceId** 를 그대로 씁니다.
+
+- 응답 헤더 `X-Transaction-Id` 와 에러 본문의 `traceId` 로 클라이언트에게 돌려줍니다.
+- 요청에 W3C `traceparent` 헤더가 있으면 그 traceId 를 이어받습니다. 다른 서비스에서 들어온 호출도 한 trace 로 이어집니다.
+- 호출마다 스팬(spanId)도 하나씩 생깁니다. 지금은 로그에만 남고, OTLP exporter 를 붙이면 그대로 Tempo 등으로 나갑니다.
+
+```
+[traceId-spanId] call-trace.http        → [filter] POST /api/orders
+                 call-trace.interceptor → [interceptor] pattern=/api/orders handler=OrderController.place
+                 call-trace.layer       → [controller] OrderController.place(request=...)
+                 call-trace.layer         → [usecase] PlaceOrderUseCaseImpl.place(request=...)
+                 call-trace.tx            ┌ [tx] begin PlaceOrderUseCaseImpl.place
+                 call-trace.layer           → [service] ProductService.decreaseStock(productId=1, quantity=2)
+                 call-trace.layer             → [adapter] ProductPersistenceAdapter.findById(id=1) port=ProductRepositoryPort
+                 call-trace.sql             · [sql] 0ms select ... from product where id=? params=[(1)]
+                 call-trace.layer           ✕ [service] CouponService.calculateDiscount 1ms error=CouponUnavailableException: ...
+                 call-trace.tx            └ [tx] rollback PlaceOrderUseCaseImpl.place
+                 call-trace.http        ← [filter] POST /api/orders status=409 11ms
+```
+
+특정 호출만 보려면 traceId 로 걸러 냅니다.
+
+```bash
+./gradlew bootRun | grep 4bf92f3577b34da6a3ce929d0e0e4736
+```
+
+| 설정 | 기본값 | 뜻 |
+|---|---|---|
+| `app.call-trace.enabled` | `true` | 계층별 호출 로그·스팬 |
+| `app.call-trace.log-args` / `log-result` | `true` | 인자·반환 값 기록 (비밀번호 등은 가림) |
+| `app.call-trace.max-value-length` | `300` | 값 하나당 최대 길이 |
+| `jdbc.datasource-proxy.slow-query.threshold` | `300` | 이 시간(ms)을 넘는 쿼리에 `SLOW` 표시 |
+| 프로필 `json` | 꺼짐 | JSON(logstash) 로그. traceId, spanId 가 필드로 들어감 |
+
+자세한 구조는 [architecture.md의 14장](architecture.md#14-호출-추적)에 있습니다.
+
 ## 프로젝트 구조
 
 ```
@@ -120,7 +158,7 @@ src/main/java/com/example/api
 ├── controller/{member,product,coupon,order,payment}/   웹 계층 (+ dto/)
 ├── usecase/{member,product,coupon,order,payment}/      유스케이스 인터페이스 (+ dto/, impl/)
 ├── member/  product/  coupon/  order/  payment/        도메인 (domain / application / adapter)
-├── common/                                             예외, 페이지, 웹 공통 기반
+├── common/                                             예외, 페이지, 웹, 호출 추적(logging) 공통 기반
 └── config/                                             Clock 빈, OpenAPI 설정
 ```
 
@@ -130,7 +168,7 @@ src/main/java/com/example/api
 ./gradlew test
 ```
 
-16개 클래스, 73건입니다. 구성은 [architecture.md의 10장](architecture.md#10-테스트-전략)에 있습니다.
+19개 클래스, 82건입니다. 구성은 [architecture.md의 10장](architecture.md#10-테스트-전략)에 있습니다.
 
 ## 아직 하지 않은 것
 

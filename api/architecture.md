@@ -74,9 +74,10 @@ com.example.api
 ├── common/                            ← 도메인을 참조하지 않는 공통 기반
 │   ├── exception/         BusinessException, ErrorCode, NotFound/InvalidInput/ConflictException
 │   ├── page/              PageQuery, PageResult
-│   └── web/               GlobalExceptionHandler, ErrorResponse
+│   ├── web/               GlobalExceptionHandler, ErrorResponse(traceId 포함)
+│   └── logging/           호출 추적: 필터, 인터셉터, 계층 AOP, SQL·트랜잭션 리스너 (14장)
 │
-└── config/                AppConfig(Clock), OpenApiConfig
+└── config/                AppConfig(Clock), OpenApiConfig, CallTraceConfig
 ```
 
 **유스케이스는 "주도하는 도메인" 패키지에 둔다.** `PlaceOrderUseCase`는 네 도메인을 부르지만 주문을 만드는 일이라 `usecase/order/`에 있다. 쿠폰 지급은 회원 확인이 끼어도 `usecase/coupon/`이다.
@@ -247,7 +248,7 @@ OpenAPI 애너테이션은 웹 계층에만 붙인다. 태그 이름 앞에 번�
 
 ## 10. 테스트 전략
 
-**73건.**
+**82건.**
 
 | 테스트 | 건수 | 띄우는 것 | 보는 것 |
 |---|---|---|---|
@@ -259,6 +260,8 @@ OpenAPI 애너테이션은 웹 계층에만 붙인다. 태그 이름 앞에 번�
 | `CommerceScenarioTest` | 8 | 스프링 + H2 | 전체 흐름, 결제 거절, 취소, 주문 롤백, 409/404/400 |
 | `common/web/GlobalExceptionHandlerTest` | 5 | 스프링 + H2 | 에러 응답 형식 |
 | `ApiApplicationTests` | 2 | 스프링 | 컨텍스트, `/hello` |
+| `CallTraceTest` | 3 | 스프링 + H2 + 트레이싱 | 한 traceId 로 전 계층이 이어짐, 에러 본문 traceId, 비밀번호 미노출 |
+| `common/logging/*Test` (LogValueFormatter, SqlCallTraceListener) | 6 | 없음 | 값 요약·마스킹, SQL 자리별 컬럼 판별 |
 
 통합 테스트는 같은 인메모리 DB를 함께 쓴다. 그래서 테스트마다 새 회원·상품·쿠폰을 만들고 id를 가정하지 않는다.
 
@@ -312,3 +315,59 @@ Product와 Order는 서비스가 얇아 서비스 단위 테스트를 따로 두
 - 결제 대기 주문 자동 만료
 - 주문·결제 목록 조회
 - DB 마이그레이션 도구 (Flyway)
+- 추적 데이터 내보내기 (OTLP → Collector → Tempo/Loki/Prometheus, Grafana) — 14장 끝 참고
+
+---
+
+## 14. 호출 추적
+
+### 목표
+
+요청 하나가 **어디서 시작해 어디까지 이어졌는지**를 transaction id 하나로 따라간다. 그다음 단계로 이 데이터를 OpenTelemetry 로 내보내 Grafana 에서 호출 하나의 영향을 분석한다.
+
+### transaction id = traceId
+
+transaction id 를 따로 만들지 않고 **OpenTelemetry traceId** 를 쓴다(Micrometer Tracing + OTel 브리지).
+
+- 로그 MDC(`traceId`, `spanId`), 응답 헤더 `X-Transaction-Id`, 에러 본문 `traceId`, 스팬이 모두 같은 값이다.
+- W3C `traceparent` 를 이어받고 내보내므로, 서비스가 늘어나도 한 trace 로 이어진다.
+- 나중에 Loki(로그)와 Tempo(트레이스)를 traceId 로 바로 연결할 수 있다.
+
+### 기록 지점
+
+| 지점 | 구현 | 로거 | 남기는 것 |
+|---|---|---|---|
+| 루트 스팬 | Spring Boot `ServerHttpObservationFilter` | — | traceId 생성/이어받기 |
+| filter | `AccessLogFilter` | `call-trace.http` | 메서드·URI·클라이언트, 상태·소요 시간, 응답 헤더 |
+| interceptor | `CallTraceInterceptor` | `call-trace.interceptor` | 매핑된 경로 패턴과 핸들러, 예외 여부 |
+| controller · usecase · service · adapter(port) | `LayerCallTracingAspect` (AOP) | `call-trace.layer` | 진입(인자), 종료(소요 시간·결과 요약), 예외. **호출마다 스팬 하나** |
+| 트랜잭션 | `TransactionCallTraceListener` | `call-trace.tx` | begin / commit / rollback |
+| DB | datasource-micrometer(스팬) + `SqlCallTraceListener`(로그) | `call-trace.sql` | 쿼리, 바인딩 값(마스킹), 소요 시간, 실패, SLOW |
+
+- **AOP 대상은 패키지 이름으로 고른다.** `common` 이 도메인 타입을 import 하지 않기 위해서다(5장 규칙 5). 새 도메인을 같은 구조로 추가하면 자동으로 대상이 된다.
+- **어댑터 로그에는 구현한 포트 이름을 붙인다**(`port=ProductRepositoryPort`). 포트 → 어댑터 연결이 로그에 드러난다.
+- **AOP 는 트랜잭션 프록시보다 바깥에서 돈다.** 그래서 `→ usecase` → `┌ tx begin` → ... → `└ tx commit/rollback` → `← usecase` 순서가 된다.
+- 로그의 들여쓰기는 호출 깊이다(MDC `callDepth` 에도 들어 있다). 트리 구조의 정답은 spanId/parentSpanId 이다.
+- Spring Data JPA 리포지토리 프록시는 대상에서 뺐다. 어댑터 스팬과 SQL 스팬이 그 구간을 덮는다.
+- 쿼리가 언제 실행되는지는 JPA flush 시점에 달려 있다. INSERT·UPDATE 는 보통 `tx commit` 직전에 몰려서 찍힌다. 롤백되면 아예 실행되지 않는다.
+
+### 민감 정보
+
+- 파라미터 이름이 `password/secret/token/credential/encoded` 를 포함하면 값을 `****` 로 바꾼다.
+- 문자열 안의 `password=...` 도 가린다(record `toString` 대비).
+- `encode` 같은 메서드는 반환값(해시)을 남기지 않는다.
+- SQL 바인딩 값은 컬럼 이름이 민감하거나 값이 BCrypt 해시 모양이면 가린다. 라이브러리 기본 쿼리 로거는 해시를 그대로 남겨서 껐다.
+- `CallTraceTest.passwordsAreNeverLogged` 가 원문과 해시가 출력에 없는지 검증한다.
+
+### 비용
+
+모든 빈 호출을 INFO 로 남기고 스팬을 만든다. 개발·분석용 설정이다. 운영에서는 `app.call-trace.log-args/log-result` 를 끄거나, `call-trace.*` 로거 레벨을 올리거나, `management.tracing.sampling.probability` 를 낮춘다. 로그를 꺼도 스팬은 남는다.
+
+### 다음 단계: OpenTelemetry 와 Grafana
+
+코드는 이미 OTel 기준으로 traceId, 스팬, 메트릭(`app.layer.call` 타이머, `layer/class/method/port` 태그)을 만든다. 내보내기만 붙이면 된다.
+
+1. **트레이스** — `io.opentelemetry:opentelemetry-exporter-otlp` 를 추가하고 `management.otlp.tracing.endpoint` 를 설정한다 → Collector → Tempo
+2. **로그** — `json` 프로필(logstash 형식, traceId 필드 포함)을 Alloy/Collector 로 수집하거나 OTel Logback appender 를 쓴다 → Loki
+3. **메트릭** — `io.micrometer:micrometer-registry-otlp` → Prometheus/Mimir. 계층·메서드별 지연과 오류율
+4. **Grafana** — Tempo ↔ Loki 를 traceId 로 연결(derived field / trace to logs). 호출 하나의 스팬 트리와 그 구간의 로그·SQL 을 한 화면에서 본다

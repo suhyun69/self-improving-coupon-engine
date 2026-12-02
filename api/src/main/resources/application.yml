@@ -38,8 +38,40 @@ springdoc:
     tags-sorter: alpha
     display-request-duration: true
 
+# ---------------------------------------------------------------------------
+# 호출 추적. transaction id = traceId (W3C traceparent 로 들어오면 이어받는다)
+#   filter → interceptor → controller → usecase → service → port/adapter → jdbc
+# 모든 단계가 같은 traceId 로 로그와 스팬을 남긴다. 응답 헤더 X-Transaction-Id 로도 돌려준다.
+# ---------------------------------------------------------------------------
+management:
+  tracing:
+    sampling:
+      probability: 1.0          # 기본값 0.1. 모든 호출을 추적한다
+  endpoints:
+    web:
+      exposure:
+        include: health
+
+app:
+  call-trace:
+    enabled: true
+    log-args: true
+    log-result: true
+    max-value-length: 300
+
+# JDBC 쿼리를 datasource-proxy 로 가로채 같은 trace 의 스팬을 만든다.
+# 쿼리 로그는 바인딩 값을 마스킹하는 SqlCallTraceListener(call-trace.sql)가 남기므로 라이브러리 로거는 끈다.
+jdbc:
+  datasource-proxy:
+    include-parameter-values: false   # 스팬 태그에 바인딩 값을 넣지 않는다
+    query:
+      enable-logging: false
+    slow-query:
+      threshold: 300                  # ms. 넘으면 로그에 SLOW 표시
+
 logging:
   level:
     root: INFO
     com.example.api: DEBUG
-    org.hibernate.SQL: DEBUG
+    org.hibernate.SQL: "OFF"           # call-trace.sql 이 실행 시간까지 남기므로 끈다
+    # 트랜잭션 시작/커밋/롤백은 TransactionCallTraceListener(call-trace.tx)가 남긴다

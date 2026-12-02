@@ -15,6 +15,17 @@ spring:
     console:
       enabled: false
 
+management:
+  tracing:
+    sampling:
+      probability: 1.0
+
+jdbc:
+  datasource-proxy:
+    query:
+      enable-logging: false
+
 logging:
   level:
-    org.hibernate.SQL: INFO
+    org.hibernate.SQL: "OFF"
+

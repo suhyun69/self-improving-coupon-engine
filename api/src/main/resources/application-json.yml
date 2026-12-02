@@ -1,0 +1,6 @@
+# 구조화(JSON) 로그. Loki/OTel Collector 로 보낼 때 켠다: --spring.profiles.active=json
+# traceId, spanId, callDepth 가 MDC 필드로 들어가 Grafana 에서 traceId 로 바로 검색·연결된다.
+logging:
+  structured:
+    format:
+      console: logstash
