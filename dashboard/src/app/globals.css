@@ -1,12 +1,33 @@
 :root {
-  --bg: #0f1115;
-  --panel: #171a21;
-  --panel-2: #262b36;
-  --line: #2a2f3a;
-  --fg: #e6e8ec;
-  --fg-2: #aeb3bd;
-  --muted: #8a909c;
-  color-scheme: dark;
+  /* 참조 디자인: 연회색 바탕 위 흰 카드, 인디고 강조, 상태는 옅은 배경 + 진한 글자 알약 */
+  --bg: #eef0f6;
+  --surface: #ffffff;
+  --surface-2: #f6f7fb;
+  --line: #e7e9f0;
+  --line-2: #dfe2ea;
+  --fg: #1c1f33;
+  --fg-2: #4b5066;
+  --muted: #8a8fa5;
+  --accent: #3d48e0;
+  --accent-2: #5a63f0;
+  --accent-soft: #eceefe;
+
+  --ok: #1f9d63;
+  --ok-soft: #e6f6ee;
+  --warn: #c2850a;
+  --warn-soft: #fff3d6;
+  --bad: #d64545;
+  --bad-soft: #fdeaea;
+  --gray: #6b7085;
+  --gray-soft: #f0f1f5;
+  --violet: #7457e8;
+  --violet-soft: #f0ecfe;
+  --highlight: #fff4d4;
+
+  --radius: 16px;
+  --radius-sm: 10px;
+  --shadow: 0 1px 2px rgba(28, 31, 51, 0.04), 0 4px 16px rgba(28, 31, 51, 0.04);
+  color-scheme: light;
 }
 
 * {
@@ -31,8 +52,9 @@ textarea {
 
 ::-webkit-scrollbar {
   width: 6px;
+  height: 6px;
 }
 ::-webkit-scrollbar-thumb {
-  background: var(--line);
+  background: var(--line-2);
   border-radius: 3px;
 }

@@ -201,7 +201,8 @@ export async function recentTraces(sinceSeconds = 900, limit = 30): Promise<Trac
     .map((t) => {
       const c = byTrace.get(t.traceID) ?? { category: null, code: null };
       return {
-        traceId: t.traceID,
+        // Tempo 는 앞자리 0 을 빼고 돌려준다. 응답 헤더(X-Transaction-Id)와 같은 32자로 맞춘다
+        traceId: t.traceID.padStart(32, "0"),
         rootName: t.rootTraceName ?? "(unknown)",
         startMs: Number(BigInt(t.startTimeUnixNano) / 1_000_000n),
         durationMs: t.durationMs ?? 0,

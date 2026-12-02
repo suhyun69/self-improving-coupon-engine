@@ -70,6 +70,10 @@ management:
         http.server.requests: true
 
 app:
+  # 개발용 도구. 모든 데이터를 지우는 POST /internal/data-reset 을 켠다(DataResetController).
+  # 로컬 실행 스크립트(scripts/api.sh)만 DATA_RESET_ENABLED=true 로 켠다. 운영에서는 켜지 않는다.
+  dev-tools:
+    data-reset: ${DATA_RESET_ENABLED:false}
   call-trace:
     enabled: true
     log-args: true

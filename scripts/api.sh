@@ -24,6 +24,8 @@ JAR="$API_DIR/build/libs/api.jar"
 API_PROFILES="${API_PROFILES:-otel}"
 API_PORT="${API_PORT:-8080}"
 export OTEL_EXPORTER_OTLP_ENDPOINT="${OTEL_EXPORTER_OTLP_ENDPOINT:-http://localhost:4318}"
+# 대시보드 시나리오가 실행 전에 부르는 데이터 초기화(POST /internal/data-reset). 로컬 전용
+export DATA_RESET_ENABLED="${DATA_RESET_ENABLED:-true}"
 HEALTH_URL="http://localhost:${API_PORT}/actuator/health"
 START_TIMEOUT_SECONDS="${START_TIMEOUT_SECONDS:-90}"
 
