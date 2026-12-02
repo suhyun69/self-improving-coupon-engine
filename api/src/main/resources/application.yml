@@ -5,17 +5,23 @@ spring:
   application:
     name: api
 
-  # 파일 기반 H2. 재시작해도 ./data/api.mv.db 에 데이터가 남는다.
-  # 매 실행마다 초기화하려면 url 을 jdbc:h2:mem:api 로 바꾼다.
+  # DB 는 환경 변수로 바꾼다. 기본값은 파일 기반 H2(./data/api, 재시작해도 남는다).
+  #   DB_URL=jdbc:h2:mem:api  처럼 넘기면 매 실행마다 초기화된다.
+  # 드라이버는 URL 로 자동 선택된다.
   datasource:
-    url: jdbc:h2:file:./data/api;AUTO_SERVER=TRUE
-    driver-class-name: org.h2.Driver
-    username: sa
-    password:
+    url: ${DB_URL:jdbc:h2:file:./data/api;AUTO_SERVER=TRUE}
+    username: ${DB_USERNAME:sa}
+    password: ${DB_PASSWORD:}
+    # 트레이스·서비스 그래프에서 DB 노드 이름(peer.service)으로 쓰인다
+    name: ${DB_NAME:h2}
+
+  # 스키마는 Flyway 가 만든다. {vendor} 는 URL 에서 정해진다(h2, mysql, postgresql ...)
+  flyway:
+    locations: classpath:db/migration/{vendor}
 
   jpa:
     hibernate:
-      ddl-auto: update
+      ddl-auto: validate        # 엔티티와 마이그레이션이 어긋나면 기동 실패
     open-in-view: false
     properties:
       hibernate:
@@ -51,6 +57,17 @@ management:
     web:
       exposure:
         include: health
+  # 메트릭 내보내기는 otel 프로필에서만 켠다(Collector 없이 켜면 접속 오류가 계속 찍힌다)
+  otlp:
+    metrics:
+      export:
+        enabled: false
+  metrics:
+    distribution:
+      # Grafana 에서 p95/p99 를 계산할 수 있도록 히스토그램 버킷을 낸다
+      percentiles-histogram:
+        app.layer.call: true
+        http.server.requests: true
 
 app:
   call-trace:

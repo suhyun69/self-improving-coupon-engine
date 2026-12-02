@@ -87,7 +87,7 @@ public class LayerCallTracingAspect {
 
         Observation observation = Observation.createNotStarted(OBSERVATION_NAME,
                         registryProvider.getIfAvailable(() -> ObservationRegistry.NOOP))
-                .contextualName(layer.label + " " + className + "." + methodName)
+                .contextualName(className + "." + methodName)   // 스팬 이름 (계층은 layer 속성)
                 .lowCardinalityKeyValues(KeyValues.of(
                         "layer", layer.label,
                         "class", className,

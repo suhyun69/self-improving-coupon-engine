@@ -27,6 +27,20 @@
 | http://localhost:8080/v3/api-docs | OpenAPI 스펙 |
 | http://localhost:8080/h2-console | H2 콘솔 (`jdbc:h2:file:./data/api;AUTO_SERVER=TRUE`, 사용자 `sa`) |
 
+## DB 와 스키마
+
+| 환경 변수 | 기본값 | 뜻 |
+|---|---|---|
+| `DB_URL` | `jdbc:h2:file:./data/api;AUTO_SERVER=TRUE` | JDBC URL. 드라이버는 URL 로 자동 선택 |
+| `DB_USERNAME` / `DB_PASSWORD` | `sa` / (빈 값) | |
+| `DB_NAME` | `h2` | 트레이스·서비스 그래프의 DB 노드 이름 |
+
+스키마는 **Flyway 마이그레이션**이 만들고, Hibernate 는 엔티티가 그 스키마와 맞는지 **검증만** 합니다(`ddl-auto: validate`). 맞지 않으면 기동이 실패합니다.
+
+- 마이그레이션: `src/main/resources/db/migration/{vendor}/` (지금은 `h2/V1__init_schema.sql`)
+- 스키마를 바꿀 때는 기존 파일을 고치지 않고 `V2__설명.sql` 을 추가합니다.
+- 테스트도 같은 마이그레이션으로 스키마를 만들므로, 엔티티와 마이그레이션이 어긋나면 테스트가 실패합니다.
+
 ## 커머스 흐름
 
 ```
@@ -119,7 +133,7 @@ curl -s -X POST localhost:8080/api/payments -H 'Content-Type: application/json' 
 
 - 응답 헤더 `X-Transaction-Id` 와 에러 본문의 `traceId` 로 클라이언트에게 돌려줍니다.
 - 요청에 W3C `traceparent` 헤더가 있으면 그 traceId 를 이어받습니다. 다른 서비스에서 들어온 호출도 한 trace 로 이어집니다.
-- 호출마다 스팬(spanId)도 하나씩 생깁니다. 지금은 로그에만 남고, OTLP exporter 를 붙이면 그대로 Tempo 등으로 나갑니다.
+- 호출마다 스팬(spanId)도 하나씩 생깁니다. `otel` 프로필로 실행하면 Tempo·Loki·Prometheus 로 내보내 Grafana 에서 봅니다.
 
 ```
 [traceId-spanId] call-trace.http        → [filter] POST /api/orders
@@ -147,7 +161,31 @@ curl -s -X POST localhost:8080/api/payments -H 'Content-Type: application/json' 
 | `app.call-trace.log-args` / `log-result` | `true` | 인자·반환 값 기록 (비밀번호 등은 가림) |
 | `app.call-trace.max-value-length` | `300` | 값 하나당 최대 길이 |
 | `jdbc.datasource-proxy.slow-query.threshold` | `300` | 이 시간(ms)을 넘는 쿼리에 `SLOW` 표시 |
-| 프로필 `json` | 꺼짐 | JSON(logstash) 로그. traceId, spanId 가 필드로 들어감 |
+| 프로필 `json` | 꺼짐 | JSON(logstash) 콘솔 로그. traceId, spanId 가 필드로 들어감 |
+| 프로필 `otel` | 꺼짐 | 트레이스·로그·메트릭을 OTLP 로 내보냄 (`OTEL_EXPORTER_OTLP_ENDPOINT`, 기본 `http://localhost:4318`) |
+
+### Grafana 로 보기 (OpenTelemetry)
+
+관측 스택(OTel Collector, Tempo, Loki, Prometheus, Grafana)은 api 밖의 [`../infra`](../infra/) 에 있습니다. **작업 공간 루트**에서 한 번에 띄웁니다. Docker 가 필요합니다.
+
+```bash
+cd ..
+make up
+```
+
+인프라를 띄우고 다섯 컴포넌트가 준비되면 api 를 빌드해 `otel` 프로필로 백그라운드 실행합니다. `make down` 은 api 와 인프라를 함께 내립니다. 코드를 고친 뒤에는 `make api-restart`, 로그는 `make logs` 입니다. 명령 전체는 루트에서 `make` 로 봅니다.
+
+Grafana http://localhost:3000/d/api-call-trace (로그인 없음)
+
+- 요청 목록에서 Trace ID 를 누르면 그 호출의 스팬 트리, 모든 로그, SQL, 트랜잭션이 한 화면에 나옵니다.
+- 응답 헤더 `X-Transaction-Id` 값을 상단 `traceId` 칸에 넣어도 됩니다.
+- `class`/`method` 칸에 `ProductService` / `decreaseStock` 을 넣으면 재고를 차감한 모든 호출이 나옵니다.
+
+api 는 인프라 파일을 모르고 환경 변수로만 연결됩니다. 이 폴더만으로도 실행할 수 있습니다.
+
+```bash
+OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:4318 ./gradlew bootRun --args='--spring.profiles.active=otel'
+```
 
 자세한 구조는 [architecture.md의 14장](architecture.md#14-호출-추적)에 있습니다.
 
@@ -172,4 +210,4 @@ src/main/java/com/example/api
 
 ## 아직 하지 않은 것
 
-인증/인가(`memberId`를 요청 본문으로 받음), 환불과 결제 후 취소, 실제 PG 연동, DB 마이그레이션 도구(Flyway), 결제 대기 주문 자동 만료.
+인증/인가(`memberId`를 요청 본문으로 받음), 환불과 결제 후 취소, 실제 PG 연동, 결제 대기 주문 자동 만료.

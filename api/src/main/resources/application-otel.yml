@@ -1,0 +1,19 @@
+# OpenTelemetry 내보내기. 인프라(../infra)를 띄운 뒤 켠다:
+#   make up   (작업 공간 루트에서)  또는  ./gradlew bootRun --args='--spring.profiles.active=otel'
+# 트레이스·로그·메트릭을 OTel Collector(4318, OTLP/HTTP)로 보내고,
+# Collector 가 Tempo·Loki·Prometheus 로 나눠 보낸다. service.name 은 spring.application.name(api).
+# Collector 주소는 OpenTelemetry 표준 환경 변수 OTEL_EXPORTER_OTLP_ENDPOINT 로 바꾼다(기본 http://localhost:4318).
+management:
+  opentelemetry:
+    resource-attributes:
+      deployment.environment.name: local
+  otlp:
+    tracing:
+      endpoint: ${OTEL_EXPORTER_OTLP_ENDPOINT:http://localhost:4318}/v1/traces
+    logging:
+      endpoint: ${OTEL_EXPORTER_OTLP_ENDPOINT:http://localhost:4318}/v1/logs
+    metrics:
+      export:
+        enabled: true
+        url: ${OTEL_EXPORTER_OTLP_ENDPOINT:http://localhost:4318}/v1/metrics
+        step: 10s

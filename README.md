@@ -1,12 +1,58 @@
 # self-improving-coupon-engine
 
-쿠폰 엔진 백엔드 저장소입니다. 기존 `auto_logging_v1` 작업 공간의 커머스 API를 출발점으로 가져왔습니다.
+쿠폰 엔진 백엔드 저장소입니다. 기존 `auto_logging` 작업 공간(v1~v3)의 커머스 API와 로컬 관측 인프라를 출발점으로 가져왔습니다. 앱과 인프라를 폴더로 나누고, 루트의 `Makefile`로 함께 띄웁니다.
 
 ## 구성
 
-| 디렉터리 | 내용 |
+| 경로 | 내용 |
 |---|---|
 | [api/](api/) | 커머스 API (Spring Boot 3.5, Java 21, 헥사고날 아키텍처) |
+| [infra/](infra/) | 로컬 인프라: 관측 스택 (OTel Collector, Tempo, Loki, Prometheus, Grafana) |
+| [Makefile](Makefile) | 인프라와 api를 함께 올리고 내리는 명령 |
+| [scripts/api.sh](scripts/api.sh) | api 프로세스 관리 (빌드, 백그라운드 실행, 종료, 상태, 로그) |
+
+api와 infra는 서로의 파일을 참조하지 않습니다. 둘은 환경 변수로만 연결됩니다.
+
+| 연결 | 환경 변수 | 기본값 |
+|---|---|---|
+| api → OTel Collector | `OTEL_EXPORTER_OTLP_ENDPOINT` | `http://localhost:4318` |
+| api → DB | `DB_URL`, `DB_USERNAME`, `DB_PASSWORD` | 파일 기반 H2 (`api/data/api`) |
+
+DB 스키마는 api 안의 Flyway 마이그레이션(`api/src/main/resources/db/migration/{vendor}`)이 만듭니다. DB를 바꿀 때는 `DB_URL`을 바꾸고 그 DB용 마이그레이션을 추가합니다.
+
+## 실행
+
+Docker와 JDK 21이 필요합니다.
+
+```bash
+git clone https://github.com/suhyun69/self-improving-coupon-engine.git
+cd self-improving-coupon-engine
+make up      # 인프라 + api 올리기. api는 최신 코드로 빌드해 백그라운드로 띄우고 health UP까지 기다린다
+```
+
+```bash
+make down    # api + 인프라 내리기
+```
+
+| 명령 | 하는 일 |
+|---|---|
+| `make up` / `make down` | 인프라 + api 올리기 / 내리기 |
+| `make restart` | 전부 내렸다 다시 올리기 |
+| `make status` | 인프라 컨테이너와 api 프로세스 상태 |
+| `make logs` | api 로그 따라보기 (`.run/api.log`) |
+| `make api-restart` | 코드를 고친 뒤 api만 다시 빌드해 재시작 |
+| `make api-up` / `make api-down` / `make api-status` | api만 |
+| `make infra-up` / `make infra-down` / `make infra-logs s=tempo` | 인프라만 |
+| `make api-run` | api를 포그라운드로 실행 (내보내기 없음, Ctrl+C로 종료) |
+| `make test` | api 테스트 |
+| `make clean` | 전부 내리고 api 빌드 산출물·로컬 H2 데이터·`.run` 삭제 |
+
+api는 `scripts/api.sh`가 관리합니다. `api/build/libs/api.jar`를 JDK 21로 띄우고, pid와 로그를 `.run/`에 둡니다. 8080 포트를 다른 프로세스(IDE에서 띄운 api 등)가 쓰고 있으면 띄우지 않고 알려 줍니다.
+
+| 주소 | 내용 |
+|---|---|
+| http://localhost:8080/swagger-ui.html | API 문서 |
+| http://localhost:3000/d/api-call-trace | Grafana: 호출 하나의 영향 분석 (로그인 없음) |
 
 ## api
 
@@ -22,18 +68,7 @@
 - 발행 수량, 유효 기간, 최소 주문 금액 제한
 - 회원당 같은 쿠폰 한 장 지급, 주문 시 사용하고 주문 취소 시 복구
 
-## 시작하기
+요청 하나가 거친 모든 계층(filter → controller → usecase → service → adapter → SQL)을 transaction id(OpenTelemetry traceId)로 추적합니다.
 
-JDK 21만 있으면 되고, DB는 내장 H2를 씁니다.
-
-```bash
-git clone https://github.com/suhyun69/self-improving-coupon-engine.git
-cd self-improving-coupon-engine/api
-./gradlew bootRun     # http://localhost:8080/swagger-ui.html
-./gradlew test
-```
-
-## 문서
-
-- API 목록, 커머스 규칙, curl 예시: [api/README.md](api/README.md)
-- 패키지 구조, 의존 규칙, 트랜잭션 경계, 설계 트레이드오프: [api/architecture.md](api/architecture.md)
+- API 목록, 커머스 규칙, DB·스키마, 호출 추적: [api/README.md](api/README.md)
+- 패키지 구조, 의존 규칙, 트랜잭션 경계, 호출 추적 구조: [api/architecture.md](api/architecture.md)

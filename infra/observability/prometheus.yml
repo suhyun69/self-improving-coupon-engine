@@ -1,0 +1,18 @@
+global:
+  scrape_interval: 15s
+
+# 앱 메트릭은 Collector 가 OTLP 로 넣는다(스크레이프 아님).
+# service.name(api) 은 job 라벨이 되고, 아래 리소스 속성은 라벨로 올린다.
+otlp:
+  promote_resource_attributes:
+    - service.name
+    - deployment.environment.name
+
+storage:
+  tsdb:
+    out_of_order_time_window: 30m
+
+scrape_configs:
+  - job_name: prometheus
+    static_configs:
+      - targets: ["localhost:9090"]

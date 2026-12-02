@@ -242,7 +242,12 @@ OpenAPI 애너테이션은 웹 계층에만 붙인다. 태그 이름 앞에 번�
 - **유니크 제약:** `member.email`, `issued_coupon(coupon_id, member_id)`. 애플리케이션에서 먼저 확인하지만, 동시 요청은 DB 제약이 마지막으로 막는다.
 - **주문 상품**은 `@ElementCollection`(`order_line` 테이블)이다. 주문과 생명주기가 같다.
 - `order`는 SQL 예약어라 테이블 이름은 `orders`다.
-- 스키마는 `ddl-auto: update`로 만든다.
+- **스키마는 Flyway 가 만든다.** `db/migration/{vendor}/V*.sql` 이 스키마의 원본이고, Hibernate 는 `ddl-auto: validate` 로 엔티티가 그와 맞는지만 확인한다. 엔티티 코드가 DB 스키마를 결정하지 않는다.
+  - 한 번 적용된 마이그레이션은 고치지 않는다. 변경은 `V2__...` 로 추가한다.
+  - 도메인 사이에는 FK 를 두지 않는다. 도메인 경계(식별자로만 참조)를 테이블에서도 지킨다. 같은 도메인 안의 `orders ↔ order_line` 만 FK 가 있다.
+  - enum 은 `varchar` 로 저장한다. 값이 늘어도 DDL 변경이 필요 없고 DB 를 옮기기 쉽다.
+  - `{vendor}` 폴더라서 DB 를 바꾸면(`DB_URL` 만 변경) 그 DB 용 마이그레이션 폴더(`mysql/`, `postgresql/`)를 추가하면 된다. 그 DB 의 JDBC 드라이버와 Flyway DB 모듈(예: `flyway-mysql`)도 함께 추가한다.
+- **DB 연결은 환경 변수로 받는다**(`DB_URL`, `DB_USERNAME`, `DB_PASSWORD`). 기본값은 파일 기반 H2 다.
 
 ---
 
@@ -314,8 +319,8 @@ Product와 Order는 서비스가 얇아 서비스 단위 테스트를 따로 두
 - 실제 PG 연동, 결제 멱등키
 - 결제 대기 주문 자동 만료
 - 주문·결제 목록 조회
-- DB 마이그레이션 도구 (Flyway)
-- 추적 데이터 내보내기 (OTLP → Collector → Tempo/Loki/Prometheus, Grafana) — 14장 끝 참고
+- 운영용 관측 스택 구성 (보존 기간, 저장소, 인증). 작업 공간의 `infra/` 는 로컬 분석용이다
+- 운영 DB (지금은 H2 만 마이그레이션이 있다)
 
 ---
 
@@ -363,11 +368,65 @@ transaction id 를 따로 만들지 않고 **OpenTelemetry traceId** 를 쓴다(
 
 모든 빈 호출을 INFO 로 남기고 스팬을 만든다. 개발·분석용 설정이다. 운영에서는 `app.call-trace.log-args/log-result` 를 끄거나, `call-trace.*` 로거 레벨을 올리거나, `management.tracing.sampling.probability` 를 낮춘다. 로그를 꺼도 스팬은 남는다.
 
-### 다음 단계: OpenTelemetry 와 Grafana
+### OpenTelemetry 내보내기와 Grafana
 
-코드는 이미 OTel 기준으로 traceId, 스팬, 메트릭(`app.layer.call` 타이머, `layer/class/method/port` 태그)을 만든다. 내보내기만 붙이면 된다.
+`otel` 프로필을 켜면 트레이스·로그·메트릭을 OTLP 로 `OTEL_EXPORTER_OTLP_ENDPOINT`(기본 `http://localhost:4318`)에 내보낸다. 기본 실행에서는 아무것도 내보내지 않는다(Collector 없이 켜면 접속 오류가 계속 찍히기 때문).
 
-1. **트레이스** — `io.opentelemetry:opentelemetry-exporter-otlp` 를 추가하고 `management.otlp.tracing.endpoint` 를 설정한다 → Collector → Tempo
-2. **로그** — `json` 프로필(logstash 형식, traceId 필드 포함)을 Alloy/Collector 로 수집하거나 OTel Logback appender 를 쓴다 → Loki
-3. **메트릭** — `io.micrometer:micrometer-registry-otlp` → Prometheus/Mimir. 계층·메서드별 지연과 오류율
-4. **Grafana** — Tempo ↔ Loki 를 traceId 로 연결(derived field / trace to logs). 호출 하나의 스팬 트리와 그 구간의 로그·SQL 을 한 화면에서 본다
+```
+앱 (otel 프로필) ──OTLP/HTTP :4318──► OTel Collector ─┬─► Tempo       트레이스 (+ 스팬 메트릭·서비스 그래프 → Prometheus)
+                                                       ├─► Loki        로그 (trace_id, span_id, scope_name 은 structured metadata)
+                                                       └─► Prometheus  메트릭 (app_layer_call_*, http_server_requests_*)
+                                                                  │
+                                                               Grafana  traceId 로 세 저장소를 서로 연결
+```
+
+| 신호 | 앱 쪽 | 저장소 |
+|---|---|---|
+| 트레이스 | Micrometer Tracing → OTel SDK → `opentelemetry-exporter-otlp` | Tempo |
+| 로그 | Logback `OpenTelemetryAppender` (`logback-spring.xml`, `OpenTelemetryLogConfig`) | Loki |
+| 메트릭 | `micrometer-registry-otlp`, `app.layer.call`·`http.server.requests` 히스토그램 | Prometheus (OTLP 수신) |
+
+- **스팬 이름은 `Class.method`** 다. Micrometer 는 스팬 이름을 소문자-하이픈으로 바꾸는데(`product-service.decrease-stock`), Tempo 에서 그대로 읽고 검색하도록 `TracingConfig` 가 Spring Boot 의 기본 트레이싱 핸들러를 바꿨다. 계층 스팬에는 `layer`, `class`, `method`, `port` 속성이 있다.
+- **DB 스팬**은 datasource-micrometer 가 만든다(`query`, `result-set`, `connection`). `peer.service=h2` 라 서비스 그래프에 DB 노드로 나온다.
+- **로그 레코드**는 OTel 컨텍스트에서 trace_id/span_id 를 받는다. 로거 이름(`call-trace.sql` 등)은 Loki 의 `scope_name` 이다.
+
+#### 로컬 인프라 (작업 공간의 `../infra/`)
+
+인프라는 api 밖에 있다. api 는 인프라 파일을 참조하지 않고 **OTLP 엔드포인트(`OTEL_EXPORTER_OTLP_ENDPOINT`, 기본 `http://localhost:4318`)로만** 연결된다. 작업 공간 루트의 `Makefile` 이 둘을 엮는다(`make up`, `make down`).
+
+| 컴포넌트 | 버전 | 포트 |
+|---|---|---|
+| OTel Collector (contrib) | 0.165.0 | 4317 gRPC, 4318 HTTP |
+| Tempo | 2.10.10 | 3200 |
+| Loki | 3.6.23 | 3100 |
+| Prometheus | v3.13.5 | 9090 |
+| Grafana | 12.4.16 | 3000 (익명 Admin) |
+
+데이터소스는 provisioning 으로 서로 연결돼 있다.
+
+- Tempo 스팬 → **Logs for this span**: `{service_name="api"} | trace_id="<traceId>"`
+- Tempo 스팬 → **Metrics**: 그 `class`/`method` 의 p95, 오류 수
+- Loki 로그의 `trace_id` → Tempo 트레이스
+- Prometheus exemplar → Tempo 트레이스
+
+#### 대시보드: Call Trace — 호출 하나의 영향 분석
+
+`../infra/observability/grafana/build_dashboard.py` 가 `dashboards/call-trace.json` 을 만든다(수정은 스크립트에서 하고 다시 실행).
+
+1. **호출 찾기** — 최근 요청, 실패한 요청(`span.outcome != "SUCCESS"`), **영향 분석**(`class`/`method` 변수로 그 메서드를 거친 모든 호출). Trace ID 를 누르면 아래 영역이 그 호출로 바뀐다.
+2. **선택한 호출** — 스팬 트리(filter → controller → usecase → service → adapter → SQL), 그 traceId 의 모든 로그(시간순), 실행한 SQL, 트랜잭션·예외.
+3. **계층별 지표** — 계층별 p95, HTTP 요청 수, 느린 메서드 Top 15, 예외가 난 메서드, 서비스 그래프.
+
+#### Explore 에서 쓰는 TraceQL·LogQL 예시
+
+```
+{span.class="ProductService" && span.method="decreaseStock"}   # 재고를 차감한 모든 호출
+{resource.service.name="api" && status=error}                  # 예외로 끝난 스팬이 있는 호출
+{span.layer="adapter" && duration > 50ms}                       # 느린 어댑터 호출
+{span.layer="usecase"} >> {name="query"}                        # SQL 을 실행한 유스케이스 호출
+```
+
+```
+{service_name="api"} | trace_id="<traceId>"                            # 한 호출의 모든 로그
+{service_name="api"} | scope_name="call-trace.sql" |= "update product"  # 상품을 수정한 SQL
+```

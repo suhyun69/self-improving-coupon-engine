@@ -15,3 +15,6 @@
 
 # 로그
 *.log
+
+# scripts/api.sh 실행 상태 (pid, 로그)
+.run/

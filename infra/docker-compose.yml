@@ -1,0 +1,65 @@
+# 로컬 인프라: 관측 스택
+#   앱 → OTel Collector → Tempo(트레이스) / Loki(로그) / Prometheus(메트릭) → Grafana
+#
+# 앱(api)은 이 파일을 모른다. OTLP 엔드포인트(기본 http://localhost:4318)로만 연결된다.
+#
+#   make up / make down              (작업 공간 루트에서. 인프라 + api 함께)
+#   make infra-up / make infra-down  (인프라만)
+#   Grafana: http://localhost:3000/d/api-call-trace  (익명 Admin, 로그인 없음)
+#
+# 데이터는 컨테이너 안에만 남는다. down 하면 사라진다(로컬 분석용).
+name: auto-logging-infra
+
+services:
+  otel-collector:
+    image: otel/opentelemetry-collector-contrib:0.165.0
+    command: ["--config=/etc/otelcol/config.yaml"]
+    volumes:
+      - ./observability/otel-collector.yaml:/etc/otelcol/config.yaml:ro
+    ports:
+      - "4317:4317"   # OTLP gRPC
+      - "4318:4318"   # OTLP HTTP (api 가 쓰는 포트)
+    depends_on: [tempo, loki, prometheus]
+
+  tempo:
+    image: grafana/tempo:2.10.10
+    command: ["-config.file=/etc/tempo.yaml"]
+    user: "0"         # 로컬 전용. 컨테이너 안 /var/tempo 쓰기 권한 문제를 피한다
+    volumes:
+      - ./observability/tempo.yaml:/etc/tempo.yaml:ro
+    ports:
+      - "3200:3200"
+    depends_on: [prometheus]
+
+  loki:
+    image: grafana/loki:3.6.23
+    command: ["-config.file=/etc/loki/config.yaml"]
+    volumes:
+      - ./observability/loki.yaml:/etc/loki/config.yaml:ro
+    ports:
+      - "3100:3100"
+
+  prometheus:
+    image: prom/prometheus:v3.13.5
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --web.enable-otlp-receiver          # Collector 가 OTLP 로 메트릭을 넣는다
+      - --web.enable-remote-write-receiver  # Tempo 가 스팬 메트릭·서비스 그래프를 넣는다
+      - --enable-feature=exemplar-storage   # 메트릭 → 트레이스 점프
+    volumes:
+      - ./observability/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+    ports:
+      - "9090:9090"
+
+  grafana:
+    image: grafana/grafana:12.4.16
+    environment:
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Admin
+      GF_AUTH_DISABLE_LOGIN_FORM: "true"
+    volumes:
+      - ./observability/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./observability/grafana/dashboards:/var/lib/grafana/dashboards:ro
+    ports:
+      - "3000:3000"
+    depends_on: [tempo, loki, prometheus]

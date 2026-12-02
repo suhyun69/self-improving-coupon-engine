@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  콘솔(사람이 읽는 형식 또는 json 프로필의 구조화 형식) + OpenTelemetry 로그 브리지.
+  OTEL 어펜더는 로그마다 현재 trace_id/span_id 를 붙여 OTLP 로 보낸다(otel 프로필에서만 실제로 나간다).
+-->
+<configuration>
+    <include resource="org/springframework/boot/logging/logback/defaults.xml"/>
+
+    <springProfile name="json">
+        <include resource="org/springframework/boot/logging/logback/structured-console-appender.xml"/>
+    </springProfile>
+    <springProfile name="!json">
+        <include resource="org/springframework/boot/logging/logback/console-appender.xml"/>
+    </springProfile>
+
+    <appender name="OTEL" class="io.opentelemetry.instrumentation.logback.appender.v1_0.OpenTelemetryAppender">
+        <!-- 들여쓰기용 호출 깊이를 로그 속성으로 함께 보낸다. traceId/spanId 는 스팬 컨텍스트로 따로 붙는다 -->
+        <captureMdcAttributes>callDepth</captureMdcAttributes>
+        <captureExperimentalAttributes>true</captureExperimentalAttributes>
+    </appender>
+
+    <root level="INFO">
+        <appender-ref ref="CONSOLE"/>
+        <appender-ref ref="OTEL"/>
+    </root>
+</configuration>
