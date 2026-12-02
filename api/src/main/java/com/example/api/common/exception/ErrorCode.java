@@ -10,25 +10,32 @@ package com.example.api.common.exception;
 public enum ErrorCode {
 
     /** 요청한 리소스가 없음. */
-    NOT_FOUND("Not Found"),
+    NOT_FOUND("Not Found", ErrorCategory.CLIENT),
 
     /** 입력 값이 규칙에 맞지 않음. */
-    INVALID_INPUT("Bad Request"),
+    INVALID_INPUT("Bad Request", ErrorCategory.CLIENT),
 
     /** 현재 상태에서 수행할 수 없는 요청. */
-    CONFLICT("Conflict"),
+    CONFLICT("Conflict", ErrorCategory.BUSINESS),
 
     /** 분류되지 않은 내부 오류. */
-    INTERNAL_ERROR("Internal Server Error");
+    INTERNAL_ERROR("Internal Server Error", ErrorCategory.SYSTEM);
 
     private final String title;
+    private final ErrorCategory category;
 
-    ErrorCode(String title) {
+    ErrorCode(String title, ErrorCategory category) {
         this.title = title;
+        this.category = category;
     }
 
     /** 응답 본문의 error 필드에 쓰이는 표기. */
     public String getTitle() {
         return title;
+    }
+
+    /** 이 분류의 업무 예외가 누구 잘못인가. */
+    public ErrorCategory getCategory() {
+        return category;
     }
 }

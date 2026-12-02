@@ -14,7 +14,9 @@ import org.junit.jupiter.api.Test;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
+import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.atomic.AtomicLong;
@@ -26,13 +28,15 @@ class PaymentServiceTest {
 
     private FakePaymentRepository repository;
     private SwitchableGateway gateway;
+    private List<Payment> reconciliation;
     private PaymentService service;
 
     @BeforeEach
     void setUp() {
         repository = new FakePaymentRepository();
         gateway = new SwitchableGateway();
-        service = new PaymentService(repository, gateway,
+        reconciliation = new ArrayList<>();
+        service = new PaymentService(repository, gateway, reconciliation::add,
                 Clock.fixed(Instant.parse("2026-01-01T00:00:00Z"), ZoneOffset.UTC));
     }
 
@@ -43,6 +47,18 @@ class PaymentServiceTest {
 
         assertThat(payment.getStatus()).isEqualTo(PaymentStatus.APPROVED);
         assertThat(repository.findById(payment.getId()).orElseThrow().isApproved()).isTrue();
+    }
+
+    @Test
+    @DisplayName("PG 응답(승인·거절)은 모두 정합성 감시 포트로 전달된다")
+    void gatewayResultIsReportedForReconciliation() {
+        Payment approved = service.pay(1L, 10000, PaymentMethod.CARD);
+        gateway.approve = false;
+        Payment declined = service.pay(2L, 10000, PaymentMethod.CARD);
+
+        assertThat(reconciliation).extracting(Payment::getId).containsExactly(approved.getId(), declined.getId());
+        assertThat(reconciliation).extracting(Payment::getStatus)
+                .containsExactly(PaymentStatus.APPROVED, PaymentStatus.FAILED);
     }
 
     @Test

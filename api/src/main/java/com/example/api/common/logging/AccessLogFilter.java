@@ -52,7 +52,13 @@ public class AccessLogFilter extends OncePerRequestFilter {
             chain.doFilter(request, response);
         } finally {
             long elapsedMs = (System.nanoTime() - start) / 1_000_000;
-            log.info("← [filter] {} status={} {}ms", target, response.getStatus(), elapsedMs);
+            Object signal = request.getAttribute(ErrorSignals.REQUEST_ATTRIBUTE);
+            if (signal instanceof ErrorSignals.Signal s) {
+                log.info("← [filter] {} status={} {}ms category={} code={}", target, response.getStatus(), elapsedMs,
+                        s.category(), s.code());
+            } else {
+                log.info("← [filter] {} status={} {}ms", target, response.getStatus(), elapsedMs);
+            }
         }
     }
 }

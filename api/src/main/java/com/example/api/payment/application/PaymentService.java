@@ -1,6 +1,7 @@
 package com.example.api.payment.application;
 
 import com.example.api.payment.application.port.out.PaymentGatewayPort;
+import com.example.api.payment.application.port.out.PaymentReconciliationPort;
 import com.example.api.payment.application.port.out.PaymentRepositoryPort;
 import com.example.api.payment.domain.AlreadyPaidException;
 import com.example.api.payment.domain.Payment;
@@ -20,11 +21,14 @@ public class PaymentService {
 
     private final PaymentRepositoryPort repository;
     private final PaymentGatewayPort gateway;
+    private final PaymentReconciliationPort reconciliation;
     private final Clock clock;
 
-    public PaymentService(PaymentRepositoryPort repository, PaymentGatewayPort gateway, Clock clock) {
+    public PaymentService(PaymentRepositoryPort repository, PaymentGatewayPort gateway,
+                          PaymentReconciliationPort reconciliation, Clock clock) {
         this.repository = repository;
         this.gateway = gateway;
+        this.reconciliation = reconciliation;
         this.clock = clock;
     }
 
@@ -37,7 +41,10 @@ public class PaymentService {
         }
         Payment payment = repository.save(Payment.ready(orderId, amount, method, Instant.now(clock)));
         payment.complete(gateway.approve(payment), Instant.now(clock));
-        return repository.save(payment);
+        Payment saved = repository.save(payment);
+        // PG 승인은 롤백으로 되돌릴 수 없으므로, 이 트랜잭션이 실제로 커밋되는지 따로 지켜본다
+        reconciliation.gatewayResponded(saved);
+        return saved;
     }
 
     public Payment getById(Long paymentId) {

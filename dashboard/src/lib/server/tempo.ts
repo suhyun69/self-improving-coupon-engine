@@ -1,5 +1,5 @@
 import "server-only";
-import type { Hop, Layer, TraceReplay, TraceSummary } from "@/lib/types";
+import type { ErrorCategory, Hop, Layer, TraceReplay, TraceSummary } from "@/lib/types";
 import { SERVICE_NAME, TEMPO_URL } from "./config";
 
 /** Tempo /api/v2/traces/{id} 의 OTLP JSON 중 쓰는 부분 */
@@ -143,8 +143,18 @@ export async function fetchReplay(traceId: string): Promise<TraceReplay | null> 
   return toReplay(traceId, (await res.json()) as OtlpTrace);
 }
 
+interface SearchSpanSet {
+  spans?: { attributes?: { key: string; value: OtlpValue }[] }[];
+}
 interface SearchResponse {
-  traces?: { traceID: string; rootTraceName?: string; startTimeUnixNano: string; durationMs?: number }[];
+  traces?: {
+    traceID: string;
+    rootTraceName?: string;
+    startTimeUnixNano: string;
+    durationMs?: number;
+    spanSet?: SearchSpanSet;
+    spanSets?: SearchSpanSet[];
+  }[];
 }
 
 async function search(q: string, sinceSeconds: number, limit: number): Promise<SearchResponse> {
@@ -155,21 +165,50 @@ async function search(q: string, sinceSeconds: number, limit: number): Promise<S
   return (await res.json()) as SearchResponse;
 }
 
-/** 최근 요청(HTTP 서버 스팬) 목록. 실패 여부는 outcome 으로 따로 조회해 표시한다. */
+const CATEGORY_ATTR = "app.error.category";
+const CODE_ATTR = "app.error.code";
+const SERVER_FAULT = new Set<ErrorCategory>(["SYSTEM", "CONCURRENCY"]);
+
+/** 검색 결과의 select() 속성에서 오류 분류를 꺼낸다 */
+function classification(t: NonNullable<SearchResponse["traces"]>[number]) {
+  const attrs: Record<string, string> = {};
+  for (const set of t.spanSets ?? (t.spanSet ? [t.spanSet] : [])) {
+    for (const span of set.spans ?? []) {
+      for (const a of span.attributes ?? []) attrs[a.key] = attrValue(a.value);
+    }
+  }
+  return {
+    category: (attrs[CATEGORY_ATTR] as ErrorCategory | undefined) ?? null,
+    code: attrs[CODE_ATTR] ?? null,
+  };
+}
+
+/**
+ * 최근 요청(HTTP 서버 스팬) 목록.
+ * 오류 여부는 상태 코드가 아니라 api 가 남긴 분류(app.error.category)로 판단한다.
+ * 잘못된 입력·재고 부족 같은 정상 거절(CLIENT·BUSINESS)은 오류로 치지 않고,
+ * 서버 잘못(SYSTEM·CONCURRENCY)만 오류로 표시한다.
+ */
 export async function recentTraces(sinceSeconds = 900, limit = 30): Promise<TraceSummary[]> {
   const base = `{resource.service.name="${SERVICE_NAME}" && kind=server`;
-  const [all, failed] = await Promise.all([
+  const [all, classified] = await Promise.all([
     search(`${base}}`, sinceSeconds, limit),
-    search(`${base} && span.outcome != "SUCCESS"}`, sinceSeconds, limit),
+    search(`${base} && span.${CATEGORY_ATTR} != nil} | select(span.${CATEGORY_ATTR}, span.${CODE_ATTR})`,
+      sinceSeconds, limit),
   ]);
-  const failedIds = new Set((failed.traces ?? []).map((t) => t.traceID));
+  const byTrace = new Map((classified.traces ?? []).map((t) => [t.traceID, classification(t)]));
   return (all.traces ?? [])
-    .map((t) => ({
-      traceId: t.traceID,
-      rootName: t.rootTraceName ?? "(unknown)",
-      startMs: Number(BigInt(t.startTimeUnixNano) / 1_000_000n),
-      durationMs: t.durationMs ?? 0,
-      error: failedIds.has(t.traceID),
-    }))
+    .map((t) => {
+      const c = byTrace.get(t.traceID) ?? { category: null, code: null };
+      return {
+        traceId: t.traceID,
+        rootName: t.rootTraceName ?? "(unknown)",
+        startMs: Number(BigInt(t.startTimeUnixNano) / 1_000_000n),
+        durationMs: t.durationMs ?? 0,
+        error: c.category !== null && SERVER_FAULT.has(c.category),
+        category: c.category,
+        code: c.code,
+      };
+    })
     .sort((a, b) => b.startMs - a.startMs);
 }

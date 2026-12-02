@@ -14,8 +14,8 @@
     </springProfile>
 
     <appender name="OTEL" class="io.opentelemetry.instrumentation.logback.appender.v1_0.OpenTelemetryAppender">
-        <!-- 들여쓰기용 호출 깊이를 로그 속성으로 함께 보낸다. traceId/spanId 는 스팬 컨텍스트로 따로 붙는다 -->
-        <captureMdcAttributes>callDepth</captureMdcAttributes>
+        <!-- 들여쓰기용 호출 깊이와 오류 분류(ErrorSignals)를 로그 속성으로 함께 보낸다. traceId/spanId 는 스팬 컨텍스트로 따로 붙는다 -->
+        <captureMdcAttributes>callDepth,errorCategory,errorCode</captureMdcAttributes>
         <captureExperimentalAttributes>true</captureExperimentalAttributes>
     </appender>
 

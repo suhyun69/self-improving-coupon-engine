@@ -57,8 +57,15 @@ export interface TraceSummary {
   rootName: string;
   startMs: number;
   durationMs: number;
+  /** 서버 잘못(SYSTEM·CONCURRENCY)일 때만 true. 정상 거절(CLIENT·BUSINESS)은 false */
   error: boolean;
+  /** api 의 ErrorSignals 분류(app.error.category). 오류가 없으면 null */
+  category: ErrorCategory | null;
+  /** 오류 코드(app.error.code). 예: INSUFFICIENT_STOCK, OPTIMISTIC_LOCK */
+  code: string | null;
 }
+
+export type ErrorCategory = "CLIENT" | "BUSINESS" | "CONCURRENCY" | "SYSTEM";
 
 export interface InvokeResult {
   status: number;

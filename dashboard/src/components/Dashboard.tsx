@@ -28,6 +28,21 @@ function requestLabel(rootName: string): string {
   const [method, ...rest] = rootName.replace(/^http /, "").split(" ");
   return `${method.toUpperCase()} ${rest.join(" ")}`;
 }
+/** 요청 목록의 점 색. 서버 잘못만 빨강·주황, 정상 거절은 회색 */
+function dotClass(t: TraceSummary): string {
+  switch (t.category) {
+    case "SYSTEM":
+      return styles.dotBad;
+    case "CONCURRENCY":
+      return styles.dotWarn;
+    case "CLIENT":
+    case "BUSINESS":
+      return styles.dotRejected;
+    default:
+      return styles.dotGood;
+  }
+}
+
 const LEGEND: Layer[] = ["controller", "usecase", "service", "adapter", "db", "external"];
 
 export default function Dashboard() {
@@ -376,8 +391,9 @@ export default function Dashboard() {
               className={`${styles.trace} ${activeTrace === t.traceId ? styles.selected : ""}`}
               onClick={() => enqueue(t.traceId)}
             >
-              <span className={t.error ? styles.dotBad : styles.dotGood} />
+              <span className={dotClass(t)} title={t.category ? `${t.category} / ${t.code ?? "-"}` : "정상"} />
               <span className={styles.traceName}>{requestLabel(t.rootName)}</span>
+              {t.code && <span className={t.error ? styles.codeBad : styles.code}>{t.code}</span>}
               <span className={styles.traceMs}>{t.durationMs}ms</span>
             </button>
           ))}
