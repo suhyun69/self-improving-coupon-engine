@@ -27,9 +27,9 @@ public class AccessLogFilter extends OncePerRequestFilter {
 
     private static final Logger log = LoggerFactory.getLogger("call-trace.http");
 
-    /** 문서·콘솔·헬스체크는 로그에서 뺀다. */
+    /** 문서·콘솔·헬스체크·내부 진단(호출 그래프)은 로그에서 뺀다. */
     private static final List<String> EXCLUDED_PREFIXES =
-            List.of("/swagger-ui", "/v3/api-docs", "/h2-console", "/actuator", "/favicon.ico");
+            List.of("/swagger-ui", "/v3/api-docs", "/h2-console", "/actuator", "/internal", "/favicon.ico");
 
     @Override
     protected boolean shouldNotFilter(HttpServletRequest request) {

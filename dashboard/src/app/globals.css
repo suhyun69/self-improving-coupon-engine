@@ -1,0 +1,38 @@
+:root {
+  --bg: #0f1115;
+  --panel: #171a21;
+  --panel-2: #262b36;
+  --line: #2a2f3a;
+  --fg: #e6e8ec;
+  --fg-2: #aeb3bd;
+  --muted: #8a909c;
+  color-scheme: dark;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+  background: var(--bg);
+  color: var(--fg);
+  font-family: var(--font-geist-sans), system-ui, sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+
+button,
+input,
+textarea {
+  font: inherit;
+}
+
+::-webkit-scrollbar {
+  width: 6px;
+}
+::-webkit-scrollbar-thumb {
+  background: var(--line);
+  border-radius: 3px;
+}

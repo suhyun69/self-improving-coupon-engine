@@ -2,12 +2,14 @@ package com.example.api.config;
 
 import com.example.api.common.logging.LayerCallTracingAspect;
 import io.micrometer.observation.Observation;
+import io.micrometer.observation.ObservationPredicate;
 import io.micrometer.tracing.Tracer;
 import io.micrometer.tracing.handler.DefaultTracingObservationHandler;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.core.Ordered;
 import org.springframework.core.annotation.Order;
+import org.springframework.http.server.observation.ServerRequestObservationContext;
 
 /**
  * 계층 호출 스팬의 이름을 {@code ProductService.decreaseStock} 처럼 그대로 쓴다.
@@ -26,6 +28,20 @@ public class TracingConfig {
     @Order(DEFAULT_TRACING_HANDLER_ORDER)
     public DefaultTracingObservationHandler defaultTracingObservationHandler(Tracer tracer) {
         return new LayerSpanNamingTracingObservationHandler(tracer);
+    }
+
+    /**
+     * 헬스체크(/actuator)와 내부 진단(/internal)은 추적하지 않는다.
+     * 기동 스크립트와 대시보드가 주기적으로 부르므로, 추적하면 실제 요청이 트레이스 목록에서 묻힌다.
+     */
+    @Bean
+    public ObservationPredicate skipInfrastructureRequests() {
+        return (name, context) -> !(context instanceof ServerRequestObservationContext server
+                && isInfrastructurePath(server.getCarrier().getRequestURI()));
+    }
+
+    static boolean isInfrastructurePath(String uri) {
+        return uri != null && (uri.startsWith("/actuator") || uri.startsWith("/internal"));
     }
 
     static final class LayerSpanNamingTracingObservationHandler extends DefaultTracingObservationHandler {

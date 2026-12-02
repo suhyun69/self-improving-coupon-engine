@@ -430,3 +430,20 @@ transaction id 를 따로 만들지 않고 **OpenTelemetry traceId** 를 쓴다(
 {service_name="api"} | trace_id="<traceId>"                            # 한 호출의 모든 로그
 {service_name="api"} | scope_name="call-trace.sql" |= "update product"  # 상품을 수정한 SQL
 ```
+
+### 호출 그래프 API (대시보드용)
+
+`GET /internal/call-graph` 가 실행 중인 스프링 컨텍스트에서 호출 그래프를 만들어 돌려준다(`common/logging/CallGraphController`). 작업 공간의 `dashboard/` 가 이것으로 노드·간선을 그리고, Tempo 트레이스를 그 위에서 재생한다.
+
+| 항목 | 얻는 곳 |
+|---|---|
+| 노드 | 계층 AOP 가 추적하는 빈(controller · usecase · service · adapter). id 는 클래스 단순 이름 = 스팬 속성 `class` |
+| 간선 | `getDependenciesForBean` — 생성자 주입 관계 |
+| DB 노드 | 어댑터가 Spring Data 리포지토리를 주입받으면 `db` 로 잇는다. 이름은 `spring.datasource.name` |
+| 외부 시스템 노드 | 어댑터에 `@ExternalSystem("PG")` 를 붙이면 `ext:PG` 로 잇는다 |
+| 엔드포인트 | `RequestMappingHandlerMapping` — 메서드, 경로, 처리하는 컨트롤러 메서드 |
+
+- 코드를 읽지 않고 컨텍스트에서 읽으므로 빈·엔드포인트를 추가하면 그래프에 바로 반영된다.
+- `/actuator`, `/internal` 요청은 추적하지 않는다(`TracingConfig.skipInfrastructureRequests`). 헬스체크와 대시보드 폴링이 트레이스 목록을 덮지 않게 하기 위해서다. 호출 로그(`call-trace.http`)에서도 뺐다.
+- 내부 진단용이다. 운영에 노출한다면 접근 제어를 붙인다.
+- 대시보드가 호출 직후 트레이스를 재생할 수 있도록 지연을 줄였다: 앱의 스팬 내보내기 주기 500ms(`otel` 프로필), Collector 배치 500ms, Tempo `trace_idle_period` 2s.

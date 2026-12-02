@@ -15,6 +15,9 @@ distributor:
 
 ingester:
   max_block_duration: 5m
+  # 트레이스가 이 시간 동안 새 스팬이 없으면 끝난 것으로 보고 검색 대상에 넣는다(기본 10s).
+  # 대시보드의 최근 요청 목록·실시간 모드가 빨리 반영되도록 짧게 둔다
+  trace_idle_period: 2s
 
 compactor:
   compaction:

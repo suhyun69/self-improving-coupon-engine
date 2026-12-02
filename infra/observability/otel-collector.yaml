@@ -8,7 +8,7 @@ receivers:
 
 processors:
   batch:
-    timeout: 2s
+    timeout: 500ms   # 대시보드가 호출 직후 트레이스를 받도록 짧게
 
 exporters:
   otlp/tempo:

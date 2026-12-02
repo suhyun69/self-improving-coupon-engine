@@ -187,6 +187,10 @@ api 는 인프라 파일을 모르고 환경 변수로만 연결됩니다. 이 �
 OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:4318 ./gradlew bootRun --args='--spring.profiles.active=otel'
 ```
 
+### 호출 그래프 대시보드
+
+`GET /internal/call-graph` 는 실행 중인 빈, 주입 관계, 엔드포인트를 그래프로 돌려줍니다. 작업 공간의 [`../dashboard`](../dashboard/) 가 이것을 그리고, 엔드포인트를 호출하면 Tempo 트레이스로 호출 흐름을 재생합니다(http://localhost:3001). 외부 시스템을 부르는 어댑터에는 `@ExternalSystem("이름")` 을 붙이면 그래프에 외부 노드로 나옵니다.
+
 자세한 구조는 [architecture.md의 14장](architecture.md#14-호출-추적)에 있습니다.
 
 ## 프로젝트 구조

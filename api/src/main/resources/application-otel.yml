@@ -4,6 +4,10 @@
 # Collector 가 Tempo·Loki·Prometheus 로 나눠 보낸다. service.name 은 spring.application.name(api).
 # Collector 주소는 OpenTelemetry 표준 환경 변수 OTEL_EXPORTER_OTLP_ENDPOINT 로 바꾼다(기본 http://localhost:4318).
 management:
+  tracing:
+    opentelemetry:
+      export:
+        schedule-delay: 500ms   # 기본 5s. 대시보드가 호출 직후 트레이스를 재생할 수 있도록 짧게
   opentelemetry:
     resource-attributes:
       deployment.environment.name: local

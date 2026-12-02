@@ -1,5 +1,6 @@
 package com.example.api.payment.adapter.out.pg;
 
+import com.example.api.common.logging.ExternalSystem;
 import com.example.api.payment.application.port.out.PaymentGatewayPort;
 import com.example.api.payment.domain.Payment;
 import com.example.api.payment.domain.PaymentApproval;
@@ -14,6 +15,7 @@ import java.util.UUID;
  * 실제 PG를 붙일 때는 이 클래스를 대체하는 어댑터를 만든다.
  */
 @Component
+@ExternalSystem("PG")
 public class FakePaymentGatewayAdapter implements PaymentGatewayPort {
 
     public static final long LIMIT_AMOUNT = 5_000_000L;

@@ -50,6 +50,6 @@ public class CallTraceConfig implements WebMvcConfigurer {
     public void addInterceptors(InterceptorRegistry registry) {
         registry.addInterceptor(new CallTraceInterceptor())
                 .addPathPatterns("/**")
-                .excludePathPatterns("/swagger-ui/**", "/v3/api-docs/**", "/h2-console/**", "/actuator/**");
+                .excludePathPatterns("/swagger-ui/**", "/v3/api-docs/**", "/h2-console/**", "/actuator/**", "/internal/**");
     }
 }
