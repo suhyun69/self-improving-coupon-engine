@@ -1,0 +1,137 @@
+# api
+
+`springboot-hexagonal-template`을 바탕으로 만든 커머스 API입니다. 회원가입 → 상품 등록 → 쿠폰 발행 → 쿠폰 지급 → 주문 → 결제까지 기본 흐름을 다섯 도메인(member, product, coupon, order, payment)으로 구현했습니다.
+
+템플릿의 구조 규칙은 그대로 지킵니다. 도메인 서비스끼리는 서로 부르지 않고, 트랜잭션은 유스케이스에서 열며, 경계마다 전용 DTO를 씁니다. 이 규칙은 [ArchUnit](https://www.archunit.org/) 테스트가 강제하므로 어기면 빌드가 실패합니다. 구조와 설계 근거는 [architecture.md](architecture.md)에 있습니다.
+
+## 기술 스택
+
+| 구분 | 사용 기술 |
+|---|---|
+| 언어 | Java 21 (Gradle toolchain) |
+| 프레임워크 | Spring Boot 3.5.16 (Web, Validation, Data JPA) |
+| 비밀번호 | spring-security-crypto (BCrypt만 사용, Spring Security 전체는 쓰지 않음) |
+| 데이터베이스 | H2 (개발: 파일 기반 `./data/api`, 테스트: 인메모리) |
+| API 문서 | springdoc-openapi 2.8.17 |
+| 테스트 | JUnit 5, Mockito, ArchUnit 1.5.1 |
+
+## 시작하기
+
+```bash
+./gradlew bootRun
+```
+
+| 주소 | 내용 |
+|---|---|
+| http://localhost:8080/swagger-ui.html | Swagger UI (태그가 1 → 5 순서로 흐름을 따라감) |
+| http://localhost:8080/v3/api-docs | OpenAPI 스펙 |
+| http://localhost:8080/h2-console | H2 콘솔 (`jdbc:h2:file:./data/api;AUTO_SERVER=TRUE`, 사용자 `sa`) |
+
+## 커머스 흐름
+
+```
+1. 회원가입      POST /api/members
+2. 상품 등록     POST /api/products
+3. 쿠폰 발행     POST /api/coupons                     쿠폰 정책(할인 방식·수량·기간)
+4. 쿠폰 지급     POST /api/coupons/{couponId}/issues   회원에게 한 장 → issuedCouponId
+5. 주문          POST /api/orders                      재고 차감 + 쿠폰 사용, 상태 PENDING_PAYMENT
+6. 결제          POST /api/payments                    PG 승인 → 결제 APPROVED, 주문 PAID
+```
+
+### 상태 전이
+
+```
+주문   PENDING_PAYMENT ──결제 승인──► PAID
+              └────────취소────────► CANCELLED   (재고·쿠폰 복구)
+
+결제   READY ──PG 승인──► APPROVED
+         └────PG 거절──► FAILED      (주문은 PENDING_PAYMENT 로 남아 재결제 가능)
+
+지급 쿠폰  ISSUED ──주문──► USED ──주문 취소──► ISSUED
+상품       ON_SALE ◄──재고 0 / 재입고──► SOLD_OUT
+```
+
+### 정해 둔 규칙
+
+- **재고와 쿠폰은 주문할 때 잡습니다.** 결제는 주문을 확정하기만 합니다. 결제 전에 취소하면 재고와 쿠폰을 되돌립니다.
+- **주문 중 어디서든 실패하면 전부 롤백됩니다.** 예를 들어 재고를 차감한 뒤 쿠폰 검증에서 실패하면 재고 차감도 취소됩니다.
+- **쿠폰은 회원당 같은 쿠폰 한 장**까지 지급합니다. 사용할 때 소유자, 사용 여부, 유효 기간(`validFrom` 포함, `validUntil` 미포함), 최소 주문 금액을 확인합니다.
+- **할인 계산:** 정액(`FIXED`)은 그 금액을, 정률(`RATE`)은 %를 빼고 `maxDiscountAmount`로 상한을 둡니다. 할인액은 주문 금액을 넘지 않습니다.
+- **주문에는 상품명과 단가를 복사해 둡니다(스냅샷).** 이후 상품 가격이 바뀌어도 주문 금액은 그대로입니다.
+- **PG 거절은 오류가 아닙니다.** `201` 응답에 `status=FAILED`와 `failureReason`을 담아 돌려줍니다.
+- **가짜 PG**(`FakePaymentGatewayAdapter`)는 바로 승인하고, 5,000,000원을 넘는 결제는 "한도 초과"로 거절합니다.
+- **동시성:** 상품, 쿠폰, 지급 쿠폰, 주문 테이블에 `@Version`(낙관적 락)을 걸었습니다. 충돌하면 `409`를 돌려줍니다.
+
+## API
+
+| 메서드 | 경로 | 설명 | 성공 |
+|---|---|---|---|
+| `POST` | `/api/members` | 회원가입 | `201` |
+| `GET` | `/api/members/{id}` | 회원 조회 | `200` |
+| `GET` | `/api/members/{memberId}/coupons` | 지급받은 쿠폰 목록 | `200` |
+| `POST` | `/api/products` | 상품 등록 | `201` |
+| `GET` | `/api/products` | 상품 목록 (`page`, `size`) | `200` |
+| `GET` | `/api/products/{id}` | 상품 조회 | `200` |
+| `POST` | `/api/coupons` | 쿠폰 발행 | `201` |
+| `GET` | `/api/coupons/{id}` | 쿠폰 조회 | `200` |
+| `POST` | `/api/coupons/{couponId}/issues` | 쿠폰 지급 `{memberId}` | `201` |
+| `POST` | `/api/orders` | 주문 | `201` |
+| `GET` | `/api/orders/{id}` | 주문 조회 | `200` |
+| `POST` | `/api/orders/{id}/cancel` | 결제 전 주문 취소 | `200` |
+| `POST` | `/api/payments` | 결제 `{orderId, method}` | `201` |
+| `GET` | `/api/payments/{id}` | 결제 조회 | `200` |
+
+오류는 `400`(입력 검증), `404`(없음), `409`(재고 부족, 쿠폰 사용 불가, 상태 충돌, 중복 가입)로 나뉘며 응답 형식은 모두 같습니다.
+
+### 따라 해 보기
+
+```bash
+curl -s -X POST localhost:8080/api/members -H 'Content-Type: application/json' \
+  -d '{"email":"buyer@example.com","password":"password123","name":"구매자"}'
+```
+
+```bash
+curl -s -X POST localhost:8080/api/products -H 'Content-Type: application/json' \
+  -d '{"name":"무선 키보드","price":50000,"stock":10}'
+```
+
+```bash
+curl -s -X POST localhost:8080/api/coupons -H 'Content-Type: application/json' \
+  -d '{"name":"10% 할인","discountType":"RATE","discountValue":10,"maxDiscountAmount":5000,"minOrderAmount":10000,"totalQuantity":100,"validFrom":"2026-01-01T00:00:00Z","validUntil":"2027-12-31T00:00:00Z"}'
+```
+
+```bash
+curl -s -X POST localhost:8080/api/coupons/1/issues -H 'Content-Type: application/json' -d '{"memberId":1}'
+```
+
+```bash
+curl -s -X POST localhost:8080/api/orders -H 'Content-Type: application/json' \
+  -d '{"memberId":1,"items":[{"productId":1,"quantity":2}],"issuedCouponId":1}'
+```
+
+```bash
+curl -s -X POST localhost:8080/api/payments -H 'Content-Type: application/json' -d '{"orderId":1,"method":"CARD"}'
+```
+
+## 프로젝트 구조
+
+```
+src/main/java/com/example/api
+├── controller/{member,product,coupon,order,payment}/   웹 계층 (+ dto/)
+├── usecase/{member,product,coupon,order,payment}/      유스케이스 인터페이스 (+ dto/, impl/)
+├── member/  product/  coupon/  order/  payment/        도메인 (domain / application / adapter)
+├── common/                                             예외, 페이지, 웹 공통 기반
+└── config/                                             Clock 빈, OpenAPI 설정
+```
+
+## 테스트
+
+```bash
+./gradlew test
+```
+
+16개 클래스, 73건입니다. 구성은 [architecture.md의 10장](architecture.md#10-테스트-전략)에 있습니다.
+
+## 아직 하지 않은 것
+
+인증/인가(`memberId`를 요청 본문으로 받음), 환불과 결제 후 취소, 실제 PG 연동, DB 마이그레이션 도구(Flyway), 결제 대기 주문 자동 만료.

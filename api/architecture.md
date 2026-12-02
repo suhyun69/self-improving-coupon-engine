@@ -1,0 +1,314 @@
+# Architecture
+
+이 프로젝트의 구조와 규칙을 설명한다. `springboot-hexagonal-template`의 규칙을 그대로 따르고, 도메인이 다섯 개로 늘면서 바뀐 점(패키지 분리, 규칙 추가)을 반영했다. 새 기능이나 도메인을 추가할 때는 이 문서를 따른다.
+
+- **기술 스택** — Spring Boot 3.5.16 / Java 21 / Gradle 9.2.1
+- **저장소** — H2. 개발은 파일 기반(`./data/api`), 테스트는 인메모리
+- **API 문서** — `http://localhost:8080/swagger-ui.html`
+- **빌드** — `./gradlew build`, **실행** — `./gradlew bootRun`
+
+---
+
+## 1. 한눈에 보기
+
+요청은 네 겹의 경계를 지난다. **경계마다 전용 타입이 있고, 한 계층의 타입이 다음 경계를 그대로 넘지 않는다.**
+
+```
+PlaceOrderWebRequest → PlaceOrderAppRequest → Order(도메인) → OrderAppResponse → OrderWebResponse
+     (웹 입력)            (유스케이스 입력)                       (유스케이스 출력)      (웹 출력)
+```
+
+```
+controller/order/OrderController
+        │ PlaceOrderUseCase (인터페이스)
+        ▼
+usecase/order/impl/PlaceOrderUseCaseImpl        ★ 트랜잭션 경계, 도메인 간 조율
+        │
+        ├─► MemberService   ─► MemberRepositoryPort  ◄─ member/adapter/out/persistence
+        ├─► ProductService  ─► ProductRepositoryPort ◄─ product/adapter/out/persistence
+        ├─► CouponService   ─► CouponRepositoryPort  ◄─ coupon/adapter/out/persistence
+        └─► OrderService    ─► OrderRepositoryPort   ◄─ order/adapter/out/persistence
+```
+
+---
+
+## 2. 패키지 구조
+
+```
+com.example.api
+├── ApiApplication.java
+│
+├── controller/                        ← 웹 계층 (인바운드 어댑터)
+│   ├── HelloController.java           헬스체크 (규칙 예외)
+│   ├── dto/                           PageWebResponse, ErrorWebResponse(문서용)
+│   ├── member/   MemberController + dto/
+│   ├── product/  ProductController + dto/
+│   ├── coupon/   CouponController + dto/
+│   ├── order/    OrderController + dto/
+│   └── payment/  PaymentController + dto/
+│
+├── usecase/                           ← 유스케이스 계층 (도메인별로 나눔)
+│   ├── member/   SignUpUseCase, ReadMemberUseCase            + dto/, impl/
+│   ├── product/  RegisterProductUseCase, ReadProductUseCase  + dto/, impl/
+│   ├── coupon/   CreateCouponUseCase(발행), IssueCouponUseCase(지급), ReadCouponUseCase
+│   ├── order/    PlaceOrderUseCase, CancelOrderUseCase, ReadOrderUseCase
+│   └── payment/  PayOrderUseCase, ReadPaymentUseCase
+│
+├── member/                            ← 도메인 (헥사고날)
+│   ├── domain/            Member, MemberNotFoundException, DuplicateEmailException
+│   ├── application/       MemberService
+│   │   └── port/out/      MemberRepositoryPort, PasswordEncoderPort
+│   └── adapter/out/
+│       ├── persistence/   JPA 구현
+│       └── crypto/        BCryptPasswordEncoderAdapter
+├── product/               Product, ProductStatus, InsufficientStockException …
+├── coupon/                Coupon(정책), IssuedCoupon(지급된 한 장), DiscountType …
+├── order/                 Order, OrderLine(스냅샷), OrderStatus …
+├── payment/
+│   ├── domain/            Payment, PaymentApproval, PaymentMethod, PaymentStatus …
+│   ├── application/port/out/  PaymentRepositoryPort, PaymentGatewayPort
+│   └── adapter/out/
+│       ├── persistence/
+│       └── pg/            FakePaymentGatewayAdapter
+│
+├── common/                            ← 도메인을 참조하지 않는 공통 기반
+│   ├── exception/         BusinessException, ErrorCode, NotFound/InvalidInput/ConflictException
+│   ├── page/              PageQuery, PageResult
+│   └── web/               GlobalExceptionHandler, ErrorResponse
+│
+└── config/                AppConfig(Clock), OpenApiConfig
+```
+
+**유스케이스는 "주도하는 도메인" 패키지에 둔다.** `PlaceOrderUseCase`는 네 도메인을 부르지만 주문을 만드는 일이라 `usecase/order/`에 있다. 쿠폰 지급은 회원 확인이 끼어도 `usecase/coupon/`이다.
+
+---
+
+## 3. 각 계층의 책임
+
+### controller/ — 웹 계층
+
+HTTP를 유스케이스 호출로 번역하는 일만 한다. Bean Validation, 상태 코드, `Location` 헤더를 정하고 WebRequest ↔ AppRequest/AppResponse를 변환한다. 업무 판단, 트랜잭션, 도메인 모델 사용은 하지 않는다.
+
+**웹 계층은 도메인 enum도 모른다.** `discountType`, `method`는 `@Pattern`으로 검사한 문자열로 받고, 유스케이스 구현체가 `DiscountType`/`PaymentMethod`로 바꾼다. Swagger에는 `allowableValues`로 선택지를 보여 준다.
+
+### usecase/ — 유스케이스 계층
+
+인터페이스는 "무엇을 할 수 있는가"를 드러내고, 구현체는 흐름을 조율한다. **트랜잭션 경계와 도메인 간 조율은 여기에만 있다.** `usecase/*/impl/`만 읽으면 도메인끼리 무엇이 무엇을 부르는지 알 수 있다.
+
+| 유스케이스 | 조율하는 서비스 | 흐름 |
+|---|---|---|
+| `SignUpUseCase` | Member | 비밀번호 규칙 → 중복 확인 → 인코딩 → 저장 |
+| `RegisterProductUseCase` | Product | 저장 |
+| `CreateCouponUseCase` | Coupon | 쿠폰 정책 생성 |
+| `IssueCouponUseCase` | Member, Coupon | 회원 확인 → 발급 수량 증가 → `IssuedCoupon` 저장 |
+| `PlaceOrderUseCase` | Member, Product, Coupon, Order | 회원 확인 → 상품 id 순으로 재고 차감 → 할인액 계산 → 주문 저장 → 쿠폰 사용 |
+| `CancelOrderUseCase` | Order, Product, Coupon | 주문 취소 → 재고 복구 → 쿠폰 복구 |
+| `PayOrderUseCase` | Order, Payment | 결제 가능 확인 → 결제·PG 승인 → 승인되면 주문 PAID |
+
+### 도메인 (member / product / coupon / order / payment)
+
+- `domain/` — 프레임워크 의존이 없다. 불변식은 생성자와 상태 변경 메서드에서 스스로 검사한다.
+- `application/*Service` — 자기 도메인의 동작만 한다. `Propagation.MANDATORY`라 트랜잭션을 열지 않고, 다른 도메인 서비스를 부르지 않는다.
+- `application/port/out` — 애플리케이션이 정의하고 어댑터가 구현한다.
+- `adapter/out/*` — 포트 구현. 저장소(JPA), 암호화(BCrypt), 외부 연동(PG).
+
+**도메인끼리는 식별자(`Long`)로만 참조한다.** `Order`는 `Member`가 아니라 `memberId`를 갖는다. `Order`는 쿠폰 규칙도 모른다. 할인액은 유스케이스가 `CouponService`에서 계산해 숫자로 넘긴다.
+
+### common/ — 공통 기반
+
+개별 도메인을 참조하지 않는다.
+
+---
+
+## 4. 네이밍 규칙
+
+| 경계 | 접미사 | 위치 | 예시 |
+|---|---|---|---|
+| 웹 입력 | `~WebRequest` | `controller/{도메인}/dto` | `PlaceOrderWebRequest` |
+| 웹 출력 | `~WebResponse` | `controller/{도메인}/dto`, `controller/dto` | `OrderWebResponse` |
+| 유스케이스 입력 | `~AppRequest` | `usecase/{도메인}/dto` | `PlaceOrderAppRequest` |
+| 유스케이스 출력 | `~AppResponse` | `usecase/{도메인}/dto` | `OrderAppResponse` |
+| 유스케이스 | `~UseCase` / `~UseCaseImpl` | `usecase/{도메인}`, `usecase/{도메인}/impl` | `PlaceOrderUseCase` |
+| 아웃바운드 포트 | `~Port` (인터페이스) | `*/application/port/out` | `PaymentGatewayPort` |
+| 아웃바운드 어댑터 | `~Adapter` | `*/adapter/out/*` | `FakePaymentGatewayAdapter` |
+
+DTO는 모두 `record`다. **중첩 record도 같은 규칙을 따른다** (`PlaceOrderWebRequest.OrderItemWebRequest`, `OrderAppResponse.OrderLineAppResponse`). 포트가 주고받는 값 객체(`PaymentApproval`)는 `port.out`에 둘 수 없으므로(그 패키지는 인터페이스만) 도메인에 둔다.
+
+**예외 두 가지.** `HelloController`는 `Map`을 그대로 반환한다. 식별자 하나만 받는 `readById(Long)`, `cancel(Long)`은 `~AppRequest`로 감싸지 않는다.
+
+---
+
+## 5. 의존 규칙
+
+```
+controller ──► usecase ──► */application ──► */domain
+                                 ▲
+                                 │ (포트 구현, 의존성 역전)
+                         */adapter/out/*
+
+common ◄── 누구나 참조 가능 / common 은 아무 도메인도 참조하지 않음
+```
+
+### 규칙은 테스트가 강제한다
+
+`ArchitectureTest`가 컴파일된 클래스의 의존 그래프를 검사한다.
+
+| # | 규칙 | 뜻 |
+|---|---|---|
+| 1 | `계층_의존_방향` | 컨트롤러→유스케이스→도메인서비스 방향으로만 |
+| 2 | `도메인은_프레임워크를_모른다` | `..domain..`에 jakarta/spring/hibernate 없음 |
+| 3 | `도메인서비스는_JPA를_모른다` | `..application..`에 영속성 기술 없음 |
+| 4 | `컨트롤러는_도메인모델을_모른다` | 웹 계층은 `~AppResponse`까지만 (enum 포함) |
+| 5 | `common은_도메인을_모른다` | |
+| 6 | `컨트롤러는_유스케이스_구현체를_모른다` | `usecase..impl..` 금지 |
+| 7 | `도메인모델은_다른_도메인을_모른다` | **추가.** 도메인끼리는 식별자로만 |
+| 8 | `도메인서비스는_다른_도메인을_모른다` | 6장 규칙 1 |
+| 9–13 | `*_네이밍` | 4장 |
+| 14 | `유스케이스는_도메인별_패키지에_있다` | **추가.** 평평한 `usecase/`, `usecase/dto`, `usecase/impl` 금지 |
+| 15 | `도메인서비스는_트랜잭션을_열지_않는다` | `MANDATORY` |
+| 16 | `유스케이스_구현체는_트랜잭션_경계다` | `@Transactional` |
+
+**템플릿에서 바꾼 점.** 패키지를 도메인별로 나누면서 패턴을 `usecase` → `usecase.*`, `usecase.impl..` → `usecase.*.impl..`로 바꿨다. 그대로 두면 새 클래스가 규칙에서 조용히 빠진다. 7·14번은 새로 넣었다.
+
+---
+
+## 6. 도메인 간 협력과 트랜잭션
+
+### 규칙 1 — 도메인 서비스끼리 직접 호출하지 않는다
+
+`OrderService`는 `ProductService`나 `CouponService`를 주입받지 않는다. 주문에 필요한 재고 차감과 쿠폰 사용은 `PlaceOrderUseCaseImpl`이 각 서비스를 불러 엮는다.
+
+### 규칙 2 — 트랜잭션 경계는 유스케이스 구현체에 있다
+
+| 계층 | 선언 | 역할 |
+|---|---|---|
+| `*UseCaseImpl` | `@Transactional` (조회는 `readOnly = true`) | 경계를 연다 |
+| `*Service` | `@Transactional(propagation = MANDATORY)` | 참여만 한다 |
+
+그래서 `PlaceOrderUseCase`에서 재고를 차감한 뒤 쿠폰 검증이 실패하면 재고 차감도 함께 롤백된다. 이 동작은 `CommerceScenarioTest.placeOrderRollsBackStock`이 HTTP로 검증한다.
+
+### 주문 흐름의 순서
+
+```
+memberService.ensureExists(memberId)
+for item in items (productId 오름차순):          ← 여러 주문이 같은 상품들을 잡을 때 순서를 맞춘다
+    product = productService.decreaseStock(...)
+    lines += OrderLine(스냅샷: 상품명, 단가, 수량)
+discount = couponService.calculateDiscount(issuedCouponId, memberId, Order.totalOf(lines))
+order    = orderService.place(memberId, lines, issuedCouponId, discount)
+couponService.use(issuedCouponId, memberId, order.id)   ← 주문 id 가 생긴 뒤에 사용 처리
+```
+
+### 결제와 외부 호출
+
+`PaymentGatewayPort`는 거절을 예외가 아니라 `PaymentApproval.failure(...)`로 돌려준다. 예외를 던지면 트랜잭션이 롤백되어 거절 기록이 남지 않기 때문이다. 거절된 결제는 `FAILED`로 저장되고 주문은 `PENDING_PAYMENT`로 남는다.
+
+**트레이드오프:** PG 호출이 DB 트랜잭션 안에 있다. 가짜 PG라 문제없지만, 실제 PG를 붙이면 "PG는 승인했는데 DB 커밋은 실패"하는 경우가 생길 수 있다. 그때는 READY 저장 → 트랜잭션 밖에서 PG 호출 → 결과 반영을 별도 트랜잭션으로 나누고, 실패하면 망 취소를 보내는 구조로 바꾼다.
+
+---
+
+## 7. 예외 처리
+
+```
+InsufficientStockException  extends  ConflictException  extends  BusinessException
+                                                                  │ ErrorCode
+                                                                  ▼
+                                                   GlobalExceptionHandler → HttpStatus
+```
+
+| 공통 타입 | 응답 | 이 프로젝트의 하위 타입 |
+|---|---|---|
+| `NotFoundException` | 404 | `MemberNotFound`, `ProductNotFound`, `CouponNotFound`, `OrderNotFound`, `PaymentNotFound` |
+| `InvalidInputException` | 400 | 도메인 불변식 위반, 알 수 없는 enum 값 |
+| `ConflictException` | 409 | `DuplicateEmail`, `InsufficientStock`, `CouponUnavailable`, `InvalidOrderStatus`, `InvalidPaymentStatus`, `AlreadyPaid` |
+
+`GlobalExceptionHandler`에는 `OptimisticLockingFailureException` → 409 하나만 추가했다. 도메인 예외가 아니라 영속성 계층이 던지는 예외라서다. 도메인 예외는 여전히 `BusinessException` 하나로 처리한다.
+
+---
+
+## 8. 페이지네이션과 API 문서
+
+목록 조회(`GET /api/products`)는 `PageQuery`/`PageResult`를 쓴다. Spring Data의 `Pageable`은 어댑터 안에서만 쓴다. 기본값은 `page=0`, `size=20`(1~100)이고 `id` 오름차순으로 정렬한다.
+
+OpenAPI 애너테이션은 웹 계층에만 붙인다. 태그 이름 앞에 번호(1. Member … 5. Payment)를 붙여 Swagger UI에서 흐름 순서대로 보이게 했다.
+
+---
+
+## 9. 영속성
+
+- 도메인 모델과 JPA 엔티티는 따로 있다. 수정할 때는 기존 행을 읽어 바뀐 부분만 반영하고 `save()`를 명시적으로 호출한다.
+- **낙관적 락:** `product`, `coupon`, `issued_coupon`, `orders`에 `@Version`이 있다. 어댑터는 같은 트랜잭션에서 처음 읽은 엔티티(영속성 컨텍스트에 캐시된 것)에 변경을 반영하므로, 버전 비교 기준은 유스케이스가 처음 조회한 시점이다.
+- **유니크 제약:** `member.email`, `issued_coupon(coupon_id, member_id)`. 애플리케이션에서 먼저 확인하지만, 동시 요청은 DB 제약이 마지막으로 막는다.
+- **주문 상품**은 `@ElementCollection`(`order_line` 테이블)이다. 주문과 생명주기가 같다.
+- `order`는 SQL 예약어라 테이블 이름은 `orders`다.
+- 스키마는 `ddl-auto: update`로 만든다.
+
+---
+
+## 10. 테스트 전략
+
+**73건.**
+
+| 테스트 | 건수 | 띄우는 것 | 보는 것 |
+|---|---|---|---|
+| `ArchitectureTest` | 16 | 없음 | 5장의 구조 규칙 |
+| `*/domain/*Test` (Member, Product, Coupon, IssuedCoupon, Order, Payment) | 25 | 없음 | 도메인 불변식, 상태 전이, 할인 계산 |
+| `*/application/*ServiceTest` (Member, Coupon, Payment) | 10 | 없음 (가짜 포트) | 서비스 흐름, PG 승인/거절 |
+| `usecase/order/PlaceOrderUseCaseTest`, `usecase/payment/PayOrderUseCaseTest` | 5 | 없음 (Mockito) | 도메인 간 호출 순서와 값 |
+| `usecase/TransactionBoundaryTest` | 2 | 스프링 + H2 | `MANDATORY`, 경계 안 롤백 |
+| `CommerceScenarioTest` | 8 | 스프링 + H2 | 전체 흐름, 결제 거절, 취소, 주문 롤백, 409/404/400 |
+| `common/web/GlobalExceptionHandlerTest` | 5 | 스프링 + H2 | 에러 응답 형식 |
+| `ApiApplicationTests` | 2 | 스프링 | 컨텍스트, `/hello` |
+
+통합 테스트는 같은 인메모리 DB를 함께 쓴다. 그래서 테스트마다 새 회원·상품·쿠폰을 만들고 id를 가정하지 않는다.
+
+Product와 Order는 서비스가 얇아 서비스 단위 테스트를 따로 두지 않았다. 대신 도메인 테스트와 유스케이스·시나리오 테스트가 그 동작을 검증한다.
+
+---
+
+## 11. 새 도메인을 추가하는 순서
+
+`shipping`을 예로 들면:
+
+1. `shipping/domain/` — 모델, 예외(`NotFound`/`InvalidInput`/`ConflictException` 상속)
+2. `shipping/application/port/out/` — 포트(인터페이스만)
+3. `shipping/application/ShippingService` — `MANDATORY`, 포트에만 의존
+4. `shipping/adapter/out/persistence/` — 엔티티, 리포지토리, 어댑터
+5. `usecase/shipping/` — 인터페이스, `dto/`, `impl/`(`@Transactional`)
+6. `controller/shipping/` — 컨트롤러, `dto/`(도메인 타입 금지, enum은 문자열로)
+7. 다른 도메인과 엮이면 **주도하는 도메인의 유스케이스 구현체**에서 엮는다
+8. 테스트 → `./gradlew test`
+
+---
+
+## 12. 설계 결정과 트레이드오프
+
+**재고와 쿠폰을 결제가 아니라 주문할 때 잡는다.**
+→ 얻은 것: 결제 단계에서 "재고가 없어 결제 실패"가 없다. 결제는 주문 확정만 한다.
+→ 내준 것: 결제하지 않은 주문이 재고를 붙잡고 있다. 일정 시간 뒤 자동 취소하는 배치가 필요하다(미구현).
+
+**PG 거절을 예외가 아니라 결과 값으로 돌려준다.**
+→ 얻은 것: 거절 기록이 남고, 주문은 그대로라 다시 결제할 수 있다.
+→ 내준 것: 클라이언트가 `201` 응답의 `status`를 확인해야 한다.
+
+**웹 계층이 도메인 enum을 모르게 했다.**
+→ 얻은 것: 도메인 enum 이름을 바꿔도 API 계약이 함께 흔들리지 않는다.
+→ 내준 것: 허용 값을 `@Pattern`과 `allowableValues`에 한 번 더 적어야 한다.
+
+**낙관적 락을 쓴다.**
+→ 얻은 것: 락 대기 없이 동시 수정을 감지한다.
+→ 내준 것: 인기 상품에 주문이 몰리면 409가 많아진다. 그때는 조건부 UPDATE(`stock = stock - ? WHERE stock >= ?`)나 비관적 락, Redis 재고로 바꾼다.
+
+**유스케이스 패키지를 도메인별로 나눴다.**
+→ 템플릿에서 보류해 둔 결정을 도메인이 다섯 개가 되면서 실행했다. 패키지 경로가 바뀌어 `ArchitectureTest` 패턴도 함께 고쳤다.
+
+---
+
+## 13. 아직 하지 않은 것
+
+- 인증/인가 — `memberId`를 요청 본문으로 받는다. 주문·결제의 본인 확인도 없다.
+- 환불과 결제 후 취소, 부분 취소
+- 실제 PG 연동, 결제 멱등키
+- 결제 대기 주문 자동 만료
+- 주문·결제 목록 조회
+- DB 마이그레이션 도구 (Flyway)

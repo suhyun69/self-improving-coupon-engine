@@ -1,0 +1,17 @@
+# macOS
+.DS_Store
+._*
+
+# IDE / 에디터
+.idea/
+*.iml
+.vscode/
+*.swp
+
+# 환경 변수 / 비밀값
+.env
+.env.*
+!.env.example
+
+# 로그
+*.log
